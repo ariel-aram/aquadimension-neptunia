@@ -4,7 +4,7 @@
 
 Aquadimension Neptunia is an underwater total conversion for the PC version of *Hyperdimension Neptunia Re;Birth1*. It retells the game across eight chapters after a global flood and changes exploration, combat, environments, audio, character presentation, and story events to make the underwater setting part of the game rather than a visual filter alone.
 
-The release is distributed as [`Aquadimension Neptunia.7z`](Aquadimension%20Neptunia.7z). Extract it with 7-Zip or another 7z-compatible program, then follow the installation steps below. The archive contains the ready-to-install package; players do not need additional installations or separate mod loaders.
+The release is distributed as [`Aquadimension Neptunia.7z`](https://github.com/ariel-aram/aquadimension-neptunia/releases/download/v1.0.0/Aquadimension%20Neptunia.7z). Extract it with 7-Zip or another 7z-compatible program, then follow the installation steps below. The archive contains the ready-to-install package; players do not need additional installations or separate mod loaders.
 
 > This is an unofficial fan-made modification. It requires a legally obtained copy of the game and the required swimsuit DLCs. It does not include the original game.
 

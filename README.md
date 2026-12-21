@@ -10,12 +10,26 @@ The release is distributed as [`Aquadimension Neptunia.7z`](https://github.com/a
 
 ## Requirements
 
-- PC version of *Hyperdimension Neptunia Re;Birth1* on Windows 10 or 11 (GOG and Steam builds are supported by design).
-- The game's swimsuit DLC packs `NRB1DLC000000010`, `NRB1DLC000000011`, and `NRB1DLC000000012`. The mod uses those costume assets. Other DLC is optional.
+- PC version of *Hyperdimension Neptunia Re;Birth1* on Windows 10 or 11. The mod was built and tested on the **GOG** version; see [Steam version](#steam-version).
+- The game's swimsuit DLC packs `NRB1DLC000000010`, `NRB1DLC000000011`, and `NRB1DLC000000012`. The mod uses those costume assets. See [DLC](#dlc).
 - Enough disk space to extract the archive and install the mod. The archive is about +450 MB; the installed package is substantially larger.
 - Close the game before installing or uninstalling.
 
 The release has been prepared for Windows. Proton/Wine and macOS compatibility are experimental and unverified; see [Other platforms](#other-platforms).
+
+## Steam version
+
+Full support is currently for the GOG version only. The Steam game program appears to be a different build. The mod checks this at start: if it does not match, the underwater look, oxygen, party and Share features switch off, and only the story, textures, models and voices load. The first `v1.0.0` archive could crash on the first screen after New Game on such copies; download the current archive if you had that problem. To help add Steam support, send `Underwater\Logs\underwater.log` with your report (it has a `BUILD` line).
+
+## DLC
+
+| Packs | Behaviour with the mod |
+|---|---|
+| `010`, `011`, `012` (swimsuits) | Required. Always on. |
+| `016` to `023` | Not adapted to the mod. Held off. |
+| All other packs | Optional. Turn them on or off in the title screen's DLC menu. |
+
+The archive contains no unchanged game or DLC files. On the first launch the mod rebuilds the ones it needs from your own game and DLC packs, so content for a pack you do not own is not created. That first launch takes a little longer.
 
 ## Installation
 
@@ -28,6 +42,8 @@ The release has been prepared for Windows. Proton/Wine and macOS compatibility a
    - Steam: the game's `steamapps\common\Hyperdimension Neptunia Re;Birth1` folder
 5. If Windows asks for permission to write under `Program Files`, allow the copy to finish.
 6. Start the game normally. The mod's runtime components load with the game; no separate launcher is required.
+
+If the game runs out of memory, the optional `Memory 4GB (optional).bat` lets it use up to 4 GB.
 
 The package includes a `neptools` loose-file tree for game data overrides and an `Underwater` tree for bridge logic, configuration, effects, scenes, audio, and staged assets. The included DLLs provide loose-file access, the OpenGL/ReShade proxy chain, the underwater bridge, and audio integration. The game’s original archive files are not replaced.
 
@@ -68,7 +84,7 @@ The package includes replacement and added voice content, sound effects, and Eng
 1. Close the game.
 2. In the game folder, run `Uninstall Aquadimension Neptunia.bat`.
 
-The included script removes the files and folders installed by this package and does not touch saves in Documents. It also removes the included ReShade and bridge files. If you installed other mods into the same `neptools` or `Underwater` folders after this mod, back up those files first: the uninstaller removes those whole folders.
+The included script removes what this package installed, including the ReShade and bridge files. It does not touch your saves. Files from other mods in `neptools` are left in place; the `Underwater` folder is removed entirely.
 
 ## Other platforms
 
@@ -96,4 +112,4 @@ The mod is a fan work for *Hyperdimension Neptunia Re;Birth1* by Idea Factory, C
 - **A required DLC warning appears:** install and enable swimsuit DLC packs 010, 011, and 012, then launch again.
 - **The mod was installed over another mod:** restore your backup or reinstall the game cleanly, then install Aquadimension Neptunia. Multiple DLL proxy mods may conflict.
 
-The game-folder logs, especially `ReShade.log` and `nep.log`, can help diagnose startup and rendering problems. Remove personal information before sharing logs publicly.
+The logs `Underwater\Logs\underwater.log` and `ReShade.log` can help diagnose startup and rendering problems. Remove personal information before sharing logs publicly.

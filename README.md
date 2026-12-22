@@ -113,3 +113,19 @@ The mod is a fan work for *Hyperdimension Neptunia Re;Birth1* by Idea Factory, C
 - **The mod was installed over another mod:** restore your backup or reinstall the game cleanly, then install Aquadimension Neptunia. Multiple DLL proxy mods may conflict.
 
 The logs `Underwater\Logs\underwater.log` and `ReShade.log` can help diagnose startup and rendering problems. Remove personal information before sharing logs publicly.
+
+## License
+
+The original software components of Aquadimension Neptunia are licensed under the [GNU General Public License v3.0](LICENSE).
+
+You are free to use, study, modify, and redistribute the GPL-covered software in accordance with the terms of the license.
+
+Original narrative content, dialogue, artwork, audiovisual materials, and other non-software creative contributions are not covered by this license unless explicitly stated otherwise.
+
+Third-party components remain subject to their respective licenses.
+
+Hyperdimension Neptunia Re;Birth1 and its associated intellectual property belong to their respective rights holders. No rights over proprietary game assets are granted by this license.
+
+Aquadimension Neptunia is an unofficial, independently developed fan modification.
+
+Copyright © 2026 Ariel Aram.

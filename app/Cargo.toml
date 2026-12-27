@@ -1,0 +1,45 @@
+[package]
+name = "aquadimension-neptunia"
+version = "1.0.0"
+edition = "2024"
+publish = false
+description = "Installs, updates, configures and removes Aquadimension Neptunia"
+
+# everything done to a game folder; the window is built on it
+[lib]
+path = "src/library/mod.rs"
+
+[[bin]]
+name = "AquadimensionNeptuniaLauncher"
+path = "src/window/main.rs"
+
+[dependencies]
+anyhow = "1.0.105"
+dirs = "7.0.0"
+gpui = "0.3.0"
+gpui_platform = { version = "0.3.0", features = ["font-kit"] }
+image = { version = "0.25.10", default-features = false, features = ["png"] }
+serde_json = "1.0.157"
+sevenz-rust2 = "0.30.0"
+sha2 = "0.11.3"
+ureq = "3.6.1"
+windows = { version = "0.101", features = ["Win32_System_Diagnostics_ToolHelp", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_Storage_FileSystem", "Win32_System_Power", "Win32_Graphics_Gdi", "Win32_System_Registry", "Win32_Media", "Win32_Media_Audio", "Win32_Media_Multimedia", "Win32_Security_Cryptography"] }
+winreg = "0.56.0"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 4
+strip = true
+panic = "abort"
+
+[build-dependencies]
+winresource = "0.1.34"
+
+# For trying things out: cargo build --profile quick
+[profile.quick]
+inherits = "release"
+opt-level = 2
+lto = "off"
+codegen-units = 16
+incremental = true

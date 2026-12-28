@@ -268,6 +268,10 @@ pub static OPTIONS: &[Opt] = &[
         "Automatic" => [(FIXES, FX, "ShaderPath") = "1"], "Standard path" => [(FIXES, FX, "ShaderPath") = "2"]),
     opt!(T, "4 GB memory", "Lets the game use more memory. The original program is kept as a copy.",
         "Off" => [(FIXES, FX, "LargeMemory") = "0"], "On" => [(FIXES, FX, "LargeMemory") = "1"]),
+    opt!(T, "Graphics chip", "Laptops with two chips. High performance asks Windows for the faster one; a choice made in Windows is kept.",
+        "Windows decides" => [(FIXES, FX, "HighPerformanceGpu") = "0"], "High performance" => [(FIXES, FX, "HighPerformanceGpu") = "1"]),
+    opt!(T, "Speed optimisations", "Tested on NVIDIA only. On AMD or Intel Arc try Any card, and go back if it is slower or the picture is wrong.",
+        "NVIDIA only" => [(FIXES, FX, "RenderOptimizations") = "1", (FIXES, FX, "StateFilter") = "1", (FIXES, FX, "GeometryCache") = "1", (FIXES, FX, "TextureListener") = "1"], "Any card" => [(FIXES, FX, "RenderOptimizations") = "1", (FIXES, FX, "StateFilter") = "2", (FIXES, FX, "GeometryCache") = "2", (FIXES, FX, "TextureListener") = "2"], "Off" => [(FIXES, FX, "RenderOptimizations") = "0", (FIXES, FX, "StateFilter") = "1", (FIXES, FX, "GeometryCache") = "1", (FIXES, FX, "TextureListener") = "1"]),
 ];
 
 /// Choice per graphics option, in the order of OPTIONS.

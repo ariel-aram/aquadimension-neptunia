@@ -18,6 +18,33 @@ pub struct Release {
     pub sha256: String,
     /// 2026-12-20
     pub date: String,
+    /// The launcher that came out with this version, when the release names one.
+    pub launcher: Option<Launcher>,
+}
+
+/// The launcher's own file in a release. Its version is the label of the file: "Launcher 1.1.0".
+#[derive(Clone, Debug)]
+pub struct Launcher {
+    pub version: String,
+    pub url: String,
+    pub size: u64,
+    pub sha256: String,
+}
+
+const LAUNCHER_FILE: &str = "AquadimensionNeptuniaLauncher.exe";
+
+/// A file of a release, only from this project's own releases and only with a checksum.
+fn checked(a: &serde_json::Value) -> Option<(String, String)> {
+    let url = a["browser_download_url"].as_str()?;
+    let sha256 = a["digest"].as_str()?.strip_prefix("sha256:")?.to_lowercase();
+    (url.starts_with(&format!("https://github.com/{REPO}/releases/download/")) && sha256.len() == 64).then(|| (url.to_string(), sha256))
+}
+
+fn launcher_of(v: &serde_json::Value) -> Option<Launcher> {
+    let a = v["assets"].as_array()?.iter().find(|a| a["name"] == LAUNCHER_FILE)?;
+    let version = a["label"].as_str()?.strip_prefix("Launcher ")?.trim().to_string();
+    let (url, sha256) = checked(a)?;
+    Some(Launcher { version, url, size: a["size"].as_u64()?, sha256 })
 }
 
 fn agent() -> ureq::Agent {
@@ -73,7 +100,7 @@ fn parse(v: &serde_json::Value) -> Result<Release> {
         bail!("GitHub gave no checksum for the archive, so the download could not be checked.");
     }
     let date = text(&v["published_at"]).chars().take(10).collect();
-    Ok(Release { version: text(&v["tag_name"]).trim_start_matches('v').to_string(), url, size: asset["size"].as_u64().unwrap_or(0), sha256, date })
+    Ok(Release { version: text(&v["tag_name"]).trim_start_matches('v').to_string(), url, size: asset["size"].as_u64().unwrap_or(0), sha256, date, launcher: launcher_of(v) })
 }
 
 pub fn file_sha256(path: &Path) -> Result<String> {
@@ -247,6 +274,39 @@ impl Piece<'_> {
     }
 }
 
+/// The newest launcher in any release, when it is newer than this one.
+pub fn newer_launcher(all: &[Release], running: &str) -> Option<Launcher> {
+    all.iter().filter_map(|r| r.launcher.clone()).max_by_key(|l| numbers(&l.version)).filter(|l| newer(&l.version, running))
+}
+
+/// Downloads the new launcher and puts it where `running` is. Windows lets a running program be renamed, not overwritten:
+/// the old file stays beside it until the next start.
+pub fn replace_launcher(new: &Launcher, running: &Path, job: &Job) -> Result<()> {
+    let rel = Release { version: new.version.clone(), url: new.url.clone(), size: new.size, sha256: new.sha256.clone(), date: String::new(), launcher: None };
+    let got = download_into(&system::data_dir().join("Update"), &rel, job, CHUNK)?;
+    swap(&got, running, &new.sha256)?;
+    let _ = fs::remove_file(got);
+    Ok(())
+}
+
+fn swap(got: &Path, running: &Path, sha256: &str) -> Result<()> {
+    let old = running.with_extension("old");
+    let _ = fs::remove_file(&old);
+    fs::rename(running, &old).context("The folder the app is in does not allow changes. Download the new launcher by hand.")?;
+    let placed = fs::copy(got, running).map_err(anyhow::Error::from).and_then(|_| file_sha256(running));
+    if !placed.as_ref().is_ok_and(|s| s == sha256) {
+        let _ = fs::remove_file(running);
+        fs::rename(&old, running)?;
+        bail!("The new launcher could not be put in place. The old one is still there.");
+    }
+    Ok(())
+}
+
+/// What the last update left behind.
+pub fn tidy_after_update(running: &Path) {
+    let _ = fs::remove_file(running.with_extension("old"));
+}
+
 fn numbers(v: &str) -> Vec<u32> {
     v.split(['.', '-']).map(|p| p.parse().unwrap_or(0)).collect()
 }
@@ -262,6 +322,39 @@ mod tests {
     fn versions() {
         assert!(newer("1.10.0", "1.9.2") && newer("1.1.0", "1.0.0") && !newer("1.1.0", "1.1.0") && !newer("1.0.0", "1.1.0"));
     }
+    #[test]
+    fn offers_only_a_newer_labelled_launcher() {
+        let asset = |label: &str| {
+            format!(
+                r#"{{"name":"{LAUNCHER_FILE}","label":"{label}","size":9,"digest":"sha256:{}","browser_download_url":"https://github.com/{REPO}/releases/download/v1/{LAUNCHER_FILE}"}}"#,
+                "b".repeat(64)
+            )
+        };
+        let release = |label: &str| {
+            let zip = format!(r#"{{"name":"A.7z","size":5,"digest":"sha256:{}","browser_download_url":"https://github.com/{REPO}/releases/download/v1/A.7z"}}"#, "a".repeat(64));
+            parse_all(&format!(r#"[{{"tag_name":"v1.1.1","assets":[{zip},{}]}}]"#, asset(label))).unwrap()
+        };
+        assert_eq!(newer_launcher(&release("Launcher 1.2.0"), "1.1.0").unwrap().version, "1.2.0");
+        assert!(newer_launcher(&release("Launcher 1.1.0"), "1.1.0").is_none());
+        assert!(newer_launcher(&release(""), "1.0.0").is_none());
+    }
+
+    #[test]
+    fn swaps_the_file_or_keeps_the_old_one() {
+        let dir = std::env::temp_dir().join(format!("adn-swap-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let (app, got) = (dir.join("app.exe"), dir.join("got"));
+        fs::write(&app, "old").unwrap();
+        fs::write(&got, "new").unwrap();
+        assert!(swap(&got, &app, "wrong").is_err());
+        assert_eq!(fs::read_to_string(&app).unwrap(), "old");
+        swap(&got, &app, &file_sha256(&got).unwrap()).unwrap();
+        assert_eq!(fs::read_to_string(&app).unwrap(), "new");
+        tidy_after_update(&app);
+        assert!(!app.with_extension("old").exists());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn refuses_foreign_or_unchecked_downloads() {
         let j = |tag: &str, url: &str, digest: &str| {
@@ -310,7 +403,7 @@ mod tests {
         let data: &'static [u8] = (0..300_000u32).map(|i| (i.wrapping_mul(2_654_435_761) >> 24) as u8).collect::<Vec<_>>().leak();
         let sha256 = hex(&Sha256::digest(data));
         for (parts, name) in [(true, "parts"), (false, "whole")] {
-            let rel = Release { version: "1.0.0".into(), url: serve(data, parts), size: data.len() as u64, sha256: sha256.clone(), date: String::new() };
+            let rel = Release { version: "1.0.0".into(), url: serve(data, parts), size: data.len() as u64, sha256: sha256.clone(), date: String::new(), launcher: None };
             let dir = std::env::temp_dir().join(format!("aqua-pieces-{name}-{}", std::process::id()));
             let cancel = AtomicBool::new(false);
             let stop = |_, n: u64, size: u64| {

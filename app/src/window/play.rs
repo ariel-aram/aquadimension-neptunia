@@ -112,6 +112,14 @@ impl AppView {
         }
         let quiet = self.busy.is_none() && self.playing.is_none();
         let mut page = page.child(title(head)).when(!text.is_empty(), |p| p.child(body(text)));
+        if quiet && let Some(new) = self.launcher_update() {
+            let panel = panel().child(body(format!("A newer launcher is out: {}. You have {}.", new.version, env!("CARGO_PKG_VERSION"))));
+            page = page.child(if self.updating {
+                panel.child(body("Downloading it. The app starts again by itself."))
+            } else {
+                panel.child(div().flex().child(primary("launcher", "Update the launcher", cx.listener(move |me, _, _, cx| me.update_launcher(new.clone(), cx)))))
+            });
+        }
         if self.confirm_remove && self.busy.is_none() {
             page = page.child(panel().child(body("Remove the mod from the game? Your saves stay. Changed mod settings are deleted.")).child(
                 div().flex().gap_3().child(danger("yes", "Remove the mod", cx.listener(|me, _, _, cx| me.remove(cx)))).child(secondary(

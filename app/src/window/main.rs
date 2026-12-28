@@ -69,6 +69,8 @@ struct AppView {
     /// Published versions, newest first.
     releases: Option<Result<Vec<release::Release>, String>>,
     show_versions: bool,
+    /// The new launcher is on its way.
+    updating: bool,
     /// An older version waiting for a yes.
     go_back: Option<release::Release>,
     choices: system::Choices,
@@ -108,6 +110,7 @@ impl AppView {
             settings: Settings::default(),
             releases: None,
             show_versions: false,
+            updating: false,
             go_back: None,
             choices: system::choices(),
             music: None,
@@ -302,6 +305,36 @@ impl AppView {
         cx.notify();
     }
 
+    fn launcher_update(&self) -> Option<release::Launcher> {
+        release::newer_launcher(self.releases.as_ref()?.as_ref().ok()?, env!("CARGO_PKG_VERSION"))
+    }
+
+    /// Replaces this program with the newer one and starts that.
+    fn update_launcher(&mut self, new: release::Launcher, cx: &mut Context<Self>) {
+        self.updating = true;
+        self.note = None;
+        let task = cx.background_spawn(async move {
+            let me = std::env::current_exe()?;
+            let (report, cancel) = (|_, _, _| {}, AtomicBool::new(false));
+            release::replace_launcher(&new, &me, &Job { report: &report, cancel: &cancel })?;
+            std::process::Command::new(&me).spawn()?;
+            anyhow::Ok(())
+        });
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let r = task.await;
+            let _ = this.update(cx, |me, cx| {
+                me.updating = false;
+                match r {
+                    Ok(()) => cx.quit(),
+                    Err(e) => me.note = Some(Note::Bad(e.to_string())),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
     fn install_release(&mut self, rel: release::Release, cx: &mut Context<Self>) {
         self.run("Installing", cx, move |g, job| {
             let archive = release::download(&rel, job)?;
@@ -470,6 +503,9 @@ fn main() {
     let no_start = args.iter().any(|a| a == "--no-start");
     let start = args.iter().position(|a| a == "--game").and_then(|i| args.get(i + 1)).map(PathBuf::from);
     std::panic::set_hook(Box::new(|p| system::log(&format!("crash: {p}"))));
+    if let Ok(me) = std::env::current_exe() {
+        release::tidy_after_update(&me);
+    }
     gpui_platform::application().with_quit_mode(QuitMode::LastWindowClosed).run(move |cx: &mut App| {
         cx.bind_keys([KeyBinding::new("tab", Next, None), KeyBinding::new("shift-tab", Previous, None)]);
         let options = WindowOptions {

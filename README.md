@@ -37,7 +37,7 @@ From the [latest release](https://github.com/ariel-aram/aquadimension-neptunia/r
 | File | What it is |
 |---|---|
 | `AquadimensionNeptuniaLauncher.exe` | Installs, updates and removes the mod, and starts the game |
-| `Aquadimension.Neptunia.7z` (about 750 MB) | The mod itself, for installing by hand |
+| `Aquadimension.Neptunia.7z` (about 780 MB) | The mod itself, for installing by hand |
 
 The launcher downloads the mod for you, so most players only need the `.exe`. Changes in each version are listed in the [release notes](https://github.com/ariel-aram/aquadimension-neptunia/releases).
 
@@ -45,7 +45,7 @@ The launcher downloads the mod for you, so most players only need the `.exe`. Ch
 
 - *Hyperdimension Neptunia Re;Birth1* for PC, on Windows 10 or 11. Built and tested with the GOG version.
 - The swimsuit DLC packs `NRB1DLC000000010`, `011` and `012`.
-- Enough disk space for the 750 MB archive and the installed mod, which takes several gigabytes.
+- Enough disk space for the 780 MB archive and the installed mod, which takes several gigabytes.
 
 The Visual C++ runtimes the mod needs are included. Python is not needed.
 
@@ -77,7 +77,8 @@ A single 64-bit program that needs nothing else installed. It:
 - backs up your saves before each install and removal, and can repair a damaged save slot;
 - changes the mod's settings and plays its music;
 - collects the logs into one zip on your desktop, with your Windows user name removed;
-- shows a Discord status, which you can turn off.
+- shows a Discord status, which you can turn off;
+- updates itself when a release carries a newer launcher.
 
 It is not code-signed, so Windows may warn before running it. The source is in [`app/`](app/), with [build instructions](app/README.md).
 
@@ -122,6 +123,16 @@ The files are created at the first start. Delete one to restore its defaults. If
 | Steam, Windows | Not fully supported, untested |
 | Linux, Steam Deck (Wine or Proton) | Untested |
 | macOS (CrossOver or Whisky) | Untested |
+
+### Graphics chips
+
+| Graphics | Status |
+|---|---|
+| NVIDIA | Tested |
+| Intel integrated | Tested on one chip (Intel UHD) |
+| AMD, Intel Arc | Untested |
+
+On a laptop with two chips, Windows decides which one runs the game. The launcher's **Graphics chip** setting can ask for the faster one. The speed optimisations are on for NVIDIA only. AMD and Intel Arc players can try **Speed optimisations: Any card** and go back if the game is slower or the picture is wrong. Reports are welcome.
 
 ### Steam version
 

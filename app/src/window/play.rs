@@ -169,7 +169,7 @@ impl AppView {
                 .child(folder.when(self.busy.is_none(), |f| f.child(link("change", "Change", cx.listener(|me, _, _, cx| me.choose_folder(cx))))))
                 .child(version)
                 .child(dlc)
-                .child(fact("Your saves", "Copied to a safe place before every install and removal.", false)),
+                .child(fact("Your saves", "Copied to a safe place before the app changes them.", false)),
         )
     }
 

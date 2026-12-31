@@ -1,9 +1,12 @@
 #![windows_subsystem = "windows"]
 //! The window. All work on the game folder is in the library part.
+mod checks;
 mod help;
 mod mark;
+mod nepedia_page;
 mod play;
 mod player;
+mod saves_page;
 mod session;
 mod settings_page;
 mod tank;
@@ -11,11 +14,13 @@ mod theme;
 mod ui;
 
 use anyhow::Result;
-use aquadimension_neptunia::{APP_NAME, CANCELLED, Job, MOD_NAME, REPO, Stage, discord, game, install, logs, music, release, saves, settings, system};
+use aquadimension_neptunia::{
+    APP_NAME, CANCELLED, Job, MOD_NAME, REPO, Stage, diagnose, discord, game, install, logs, music, nepedia, profiles, recording, release, saves, settings, story, system, verify,
+};
 use game::Game;
 use gpui::{
-    App, AppContext, AsyncApp, Bounds, ClickEvent, Context, FocusHandle, IntoElement, KeyBinding, PathPromptOptions, QuitMode, Render, SharedString, TaskExt, TitlebarOptions, WeakEntity, Window,
-    WindowBounds, WindowOptions, actions, div, prelude::*, px, size,
+    App, AppContext, AsyncApp, Bounds, ClickEvent, ClipboardItem, Context, FocusHandle, IntoElement, KeyBinding, PathPromptOptions, QuitMode, Render, SharedString, TaskExt, TitlebarOptions,
+    WeakEntity, Window, WindowBounds, WindowOptions, actions, div, prelude::*, px, size,
 };
 use settings::{OPTIONS, PRESETS, Settings};
 use std::path::{Path, PathBuf};
@@ -30,7 +35,10 @@ actions!(aqua, [Next, Previous]);
 enum Page {
     Play,
     Music,
+    Saves,
+    Nepedia,
     Settings,
+    Checks,
     Help,
 }
 
@@ -41,17 +49,26 @@ struct Busy {
     done: mpsc::Receiver<Result<String>>,
 }
 
+/// Settings and saves are part of what an install or a repair reads and writes.
+const WAIT: &str = "Wait until the current work is finished.";
+
 enum Note {
     Good(String),
     Bad(String),
 }
 
-/// What the Help page shows from the disk. Reading it takes a tenth of a second or more, far too long to do while drawing.
+/// What the Saves, Nepedia and Help pages show from the disk. Reading it takes a tenth of a second or more, far too long to do while drawing.
 #[derive(Default)]
 struct OnDisk {
     /// The save slots and whether each can be loaded.
-    slots: Vec<(String, bool)>,
-    copies: Vec<PathBuf>,
+    slots: Vec<saves::Slot>,
+    /// The library in the game's folder, and how many slots each one has.
+    library: usize,
+    counts: [usize; 3],
+    /// What the player has seen of the story.
+    seen: story::Events,
+    /// Each copy of the saves and what it holds.
+    copies: Vec<(PathBuf, profiles::Copied)>,
     logs: Option<PathBuf>,
     backups: Option<PathBuf>,
 }
@@ -59,7 +76,7 @@ struct OnDisk {
 struct AppView {
     focus: FocusHandle,
     page: Page,
-    /// None until the Help page has been read for the first time.
+    /// None until it has been read for the first time.
     on_disk: Option<OnDisk>,
     /// Something may have changed on the disk since `on_disk` was read.
     stale: bool,
@@ -86,10 +103,20 @@ struct AppView {
     confirm_remove: bool,
     /// A save copy waiting for a yes.
     confirm_restore: Option<PathBuf>,
+    /// Every copy is listed, not only the newest.
+    all_copies: bool,
+    /// The slot whose choices are open.
+    open_slot: Option<String>,
+    /// The part of the Nepedia that is open.
+    section: usize,
+    /// None before the first check, and an empty list while one runs.
+    checks: Option<Vec<diagnose::Item>>,
+    /// What the last look at the installed files found.
+    verified: Arc<Mutex<Option<verify::Report>>>,
     /// The window is back after a game.
     after: bool,
     /// The Discord status and what it says.
-    status: Option<(&'static str, String, discord::Status)>,
+    status: Option<(bool, String, discord::Status)>,
     /// Water height now, 0 to 1.
     level: f32,
     /// Seconds the water has moved. It stands still when nothing happens.
@@ -122,6 +149,11 @@ impl AppView {
             note: None,
             confirm_remove: false,
             confirm_restore: None,
+            all_copies: false,
+            open_slot: None,
+            section: 0,
+            checks: None,
+            verified: Arc::default(),
             after: false,
             status: None,
             level: 0.0,
@@ -155,7 +187,7 @@ impl AppView {
         self.after = true;
         let damaged = self.game.as_ref().is_some_and(|g| g.saves_checked().iter().any(|s| !s.1));
         self.note = Some(if damaged {
-            Note::Bad("A save slot is damaged. The Help page can bring it back.".into())
+            Note::Bad("A save slot is damaged. The Saves page can bring it back.".into())
         } else if secs < 45 {
             Note::Bad("The game closed again after a short time. If it crashed, gather the logs.".into())
         } else {
@@ -198,12 +230,13 @@ impl AppView {
 
     /// The Discord status follows what the player is doing.
     fn show_status(&mut self) {
-        let what = if self.playing.is_some() { discord::PLAYING } else { discord::LAUNCHER };
+        let playing = self.playing.is_some();
         let version = self.game.as_ref().and_then(|g| g.installed.as_ref()).map_or_else(String::new, |i| i.version.clone());
-        if !self.choices.discord {
+        if self.choices.discord == 0 {
             self.status = None;
-        } else if !self.status.as_ref().is_some_and(|s| s.0 == what && s.1 == version) {
-            self.status = Some((what, version.clone(), discord::Status::keep(what, version)));
+        } else if !self.status.as_ref().is_some_and(|s| s.0 == playing && s.1 == version) {
+            let root = self.game.as_ref().map(|g| g.root.clone()).unwrap_or_default();
+            self.status = session::status(root, version.clone(), playing).map(|s| (playing, version, s));
         }
     }
 
@@ -271,7 +304,7 @@ impl AppView {
         }
         self.watch_game(cx);
         self.tick_music(cx);
-        if self.stale && self.page == Page::Help {
+        if self.stale && matches!(self.page, Page::Saves | Page::Nepedia | Page::Help) {
             self.read_disk(cx);
         }
         let gap = self.target() - self.level;
@@ -289,6 +322,11 @@ impl AppView {
     /// Runs work off the window's thread.
     fn run(&mut self, what: &'static str, cx: &mut Context<Self>, work: impl FnOnce(&Game, &Job) -> Result<String> + Send + 'static) {
         let (Some(game), None) = (self.game.clone(), &self.busy) else { return };
+        if self.updating {
+            // the app closes when its update is in place, and would cut this off
+            self.note = Some(Note::Bad("The launcher is being updated. It starts again in a moment.".into()));
+            return cx.notify();
+        }
         self.music = None; // lets go of the sound files
         let (progress, cancel) = (Arc::new(Mutex::new((Stage::Download, 0, 0))), Arc::new(AtomicBool::new(false)));
         let (tx, done) = mpsc::channel();
@@ -311,6 +349,9 @@ impl AppView {
 
     /// Replaces this program with the newer one and starts that.
     fn update_launcher(&mut self, new: release::Launcher, cx: &mut Context<Self>) {
+        if self.updating || self.busy.is_some() {
+            return;
+        }
         self.updating = true;
         self.note = None;
         let task = cx.background_spawn(async move {
@@ -366,9 +407,19 @@ impl AppView {
 
     fn choose_folder(&mut self, cx: &mut Context<Self>) {
         self.pick(cx, true, "Choose the folder with NeptuniaReBirth1.exe", |me, path, _| {
-            if path.join(game::EXE).is_file() {
+            if me.busy.is_some() {
+                me.note = Some(Note::Bad(WAIT.into())); // work began while the choice was open
+            } else if path.join(game::EXE).is_file() {
+                // nothing that was said or asked about the old folder holds for this one
                 me.note = None;
+                me.confirm_remove = false;
+                me.go_back = None;
+                me.after = false;
+                me.checks = None;
+                me.status = None;
+                me.music = None;
                 me.look_at(&path);
+                *me.verified.lock().unwrap() = None;
             } else {
                 me.note = Some(Note::Bad(format!("{} is not in that folder. Choose the folder the game is installed in.", game::EXE)));
             }
@@ -391,7 +442,9 @@ impl AppView {
     }
 
     fn change(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut Settings)) {
-        self.note = Some(if system::is_running(game::EXE) {
+        self.note = Some(if self.busy.is_some() {
+            Note::Bad(WAIT.into())
+        } else if system::is_running(game::EXE) {
             Note::Bad("Close the game first. It would overwrite the change.".into())
         } else {
             f(&mut self.settings);
@@ -419,7 +472,7 @@ fn share(&(stage, n, all): &(Stage, u64, u64)) -> f32 {
         Stage::Download => x * 0.5,
         Stage::Unpack => 0.5 + x * 0.42,
         Stage::Copy => 0.92 + x * 0.08,
-        Stage::Remove => x,
+        Stage::Remove | Stage::Verify => x,
     }
 }
 fn holds(b: &Busy) -> bool {
@@ -436,6 +489,7 @@ impl Render for AppView {
                     Stage::Download if p.2 == 0 => "Checking".to_string(),
                     Stage::Download => format!("Downloading, {} of {} MB", p.1 / 1_000_000, p.2 / 1_000_000),
                     Stage::Unpack => "Unpacking and checking".into(),
+                    Stage::Verify => "Checking the installed files".into(),
                     Stage::Remove => "Taking out the newer version".into(),
                     _ => "Copying into the game".into(),
                 };
@@ -455,19 +509,33 @@ impl Render for AppView {
                     me.note = None;
                     me.confirm_remove = false;
                     me.go_back = None;
+                    me.confirm_restore = None;
+                    me.all_copies = false;
+                    me.open_slot = None;
+                    if page == Page::Checks && me.checks.is_none() {
+                        me.check_pc(cx);
+                    }
                     cx.notify();
                 }),
             )
         };
-        let tabs = div().flex().gap_6().child(tab("play-tab", "Play", Page::Play)).child(tab("music-tab", "Music", Page::Music)).child(tab("settings", "Settings", Page::Settings)).child(tab(
-            "help",
-            "Help",
-            Page::Help,
-        ));
+        let tabs = div()
+            .flex()
+            .gap_5()
+            .child(tab("play-tab", "Play", Page::Play))
+            .child(tab("music-tab", "Music", Page::Music))
+            .child(tab("saves-tab", "Saves", Page::Saves))
+            .child(tab("nepedia-tab", "Nepedia", Page::Nepedia))
+            .child(tab("settings", "Settings", Page::Settings))
+            .child(tab("checks-tab", "Check", Page::Checks))
+            .child(tab("help", "Help", Page::Help));
         let content = match self.page {
             Page::Play => self.play_page(cx).into_any_element(),
             Page::Music => self.music_page(cx).into_any_element(),
+            Page::Saves => self.saves_page(cx).into_any_element(),
+            Page::Nepedia => self.nepedia_page(cx).into_any_element(),
             Page::Settings => self.settings_page(cx).into_any_element(),
+            Page::Checks => self.checks_page(cx).into_any_element(),
             Page::Help => self.help_page(cx).into_any_element(),
         };
         let note = self.note.as_ref().map(|n| match n {

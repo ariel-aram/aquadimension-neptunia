@@ -74,11 +74,17 @@ A single 64-bit program that needs nothing else installed. It:
 - finds your GOG or Steam copy, or lets you choose the folder;
 - installs, updates, installs older versions and removes the mod, checking every download;
 - continues a stopped download;
-- backs up your saves before each install and removal, and can repair a damaged save slot;
+- backs up your saves before every change it makes to them, and can repair a damaged save slot;
+- keeps separate save sets for the original game, the mod and testing, with export and import;
+- checks your PC, and compares every installed file with the release and repairs only the wrong ones;
+- has the Nepedia, an encyclopedia of the mod's world that opens in Chapter 5;
+- has a recording mode: borderless 1080p at 60 or 144 FPS;
 - changes the mod's settings and plays its music;
 - collects the logs into one zip on your desktop, with your Windows user name removed;
 - shows a Discord status, which you can turn off;
 - updates itself when a release carries a newer launcher.
+
+If an older launcher does not offer the update, install or update the mod and press **Play** once: the mod carries the current launcher and replaces the old one, which opens as the new one when you close the game. You can also copy it yourself from `Underwater\Launcher` in the game folder.
 
 It is not code-signed, so Windows may warn before running it. The source is in [`app/`](app/), with [build instructions](app/README.md).
 
@@ -94,7 +100,7 @@ It is not code-signed, so Windows may warn before running it. The source is in [
 
 **Presentation.** Swim animations, swimsuits, new textures and backgrounds, underwater effects and sounds, and new voice lines in English and Japanese. Lines without a Japanese version play in English.
 
-**PC port.** Resolution follows your screen up to 4K, frame rate runs from 60 to 144 FPS, and controller support is improved.
+**PC port.** Resolution follows your screen up to 4K, frame rate runs from 60 to 144 FPS, and controller support is improved. A free camera and controller vibration are optional and off by default. The sound follows your output device.
 
 ## Controls and settings
 
@@ -102,8 +108,11 @@ It is not code-signed, so Windows may warn before running it. The source is in [
 |---|---|
 | Page Up / RT | Float up (open field only) |
 | Page Down / LT | Float down (open field only) |
+| F5 / both sticks pressed | Free camera on or off (open field only, turn it on in Settings first) |
 | Home | Open the ReShade overlay |
 | Scroll Lock | Turn the underwater effects on or off |
+
+In the free camera the left stick or walking keys move, the right stick or a mouse drag looks around, Page Up / RT and Page Down / LT go up and down, D-pad up and down or the mouse wheel zoom, and Shift or X moves faster.
 
 The launcher's Settings page covers most options. By hand:
 
@@ -180,6 +189,7 @@ On the GOG version the mod raises the game's memory limit from 2 GB to 4 GB from
 
 - **Images:** some backgrounds and icons were made with fal.ai models. Gemini was used on user-made art.
 - **Voices:** Fish Audio marketplace and private voices, and a local `s1-mini` model for selected characters. These are not the original voice actors.
+- **Music and menu sounds:** some story music and the menu sounds were reworked with Stable Audio models.
 - **Code:** written with Claude (Anthropic), directed by the mod author.
 
 ## Credits and license

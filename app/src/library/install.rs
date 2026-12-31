@@ -3,7 +3,7 @@
 //! Install: unpack next to the game -> check every file against the release's own list -> only then move the files in.
 //! Until the move starts nothing in the game has changed. If the move is cut off, `finish` goes on from there.
 use crate::game::{self, BACKUP, Game, READY, STAGING, STAMP, hex};
-use crate::{Job, Stage, release, settings, system};
+use crate::{Job, Stage, profiles, release, settings, system};
 use anyhow::{Context, Result, bail};
 use sevenz_rust2::{ArchiveReader, Password};
 use sha2::{Digest, Sha256};
@@ -45,7 +45,7 @@ pub fn install(game: &Game, archive: &Path, job: &Job) -> Result<()> {
     let sum = release::file_sha256(archive)?;
     let staging = game.root.join(STAGING);
     clear(&staging)?;
-    let unpacked = unpack(archive, &staging, &game.root, job).and_then(|hashes| check(&staging, &hashes));
+    let unpacked = unpack(archive, &staging, &game.root, None, job).and_then(|hashes| check(&staging, &hashes));
     if let Err(e) = unpacked {
         let _ = clear(&staging);
         return Err(e);
@@ -60,6 +60,29 @@ pub fn install(game: &Game, archive: &Path, job: &Job) -> Result<()> {
     set_aside(game, &staging)?;
     fs::write(staging.join(READY), b"")?;
     finish(game, job)
+}
+
+/// Unpacks a few files of the installed version next to the game, after checking the whole archive. The caller deletes the folder.
+pub fn fetch(game: &Game, archive: &Path, only: &mut HashSet<String>, job: &Job) -> Result<PathBuf> {
+    guard(game)?;
+    if game.unfinished {
+        bail!("The last install was cut off. Finish it first.");
+    }
+    only.extend([MANIFEST.to_string(), RETAIL.to_string()]);
+    let staging = game.root.join(STAGING);
+    clear(&staging)?;
+    fs::create_dir_all(&staging)?;
+    let ready = unpack(archive, &staging, &game.root, Some(only), job).and_then(|hashes| check(&staging, &hashes)).and_then(|()| {
+        if manifest(&staging)? != manifest(&game.root)? {
+            bail!("This archive is not the build you have installed. Install it as an update instead.");
+        }
+        Ok(())
+    });
+    if let Err(e) = ready {
+        let _ = clear(&staging);
+        return Err(e);
+    }
+    Ok(staging)
 }
 
 /// Moves the checked files into the game. Safe to run again after a crash or a full stop.
@@ -92,25 +115,29 @@ pub fn finish(game: &Game, job: &Job) -> Result<()> {
     settings::prepare(&game.root)
 }
 
+/// A relative path without "..", a drive or a root.
+pub fn stays_inside(rel: &Path) -> bool {
+    rel.components().all(|c| matches!(c, Component::Normal(_)))
+}
+
 /// Files an older release had and this one does not (path|size|SHA-256). The mod does the same at its first start;
 /// here it matters when the player removes the mod before that. A file goes only while it is byte for byte the old one.
-fn drop_obsolete(root: &Path) {
+pub fn drop_obsolete(root: &Path) {
     let listed = fs::read_to_string(root.join("Underwater/Data/obsolete_files.txt")).unwrap_or_default();
     for l in listed.lines() {
         let mut part = l.split('|');
         let (Some(rel), Some(size), Some(sum)) = (part.next(), part.next(), part.next()) else { continue };
-        let rel = PathBuf::from(rel);
-        if rel.components().any(|c| !matches!(c, Component::Normal(_))) {
+        if !stays_inside(Path::new(rel)) {
             continue;
         }
-        let p = root.join(&rel);
+        let p = root.join(rel);
         if fs::metadata(&p).is_ok_and(|m| m.is_file() && m.len().to_string() == size) && release::file_sha256(&p).is_ok_and(|h| h.eq_ignore_ascii_case(sum.trim())) {
             let _ = fs::remove_file(&p);
         }
     }
 }
 
-fn replace(from: &Path, to: &Path) -> std::io::Result<()> {
+pub fn replace(from: &Path, to: &Path) -> std::io::Result<()> {
     let mut tries = 0;
     loop {
         match fs::rename(from, to) {
@@ -137,23 +164,26 @@ fn key(rel: &Path) -> String {
 /// The path of an archive entry inside the game folder, or None for the archive's own top folder.
 fn inside(name: &str) -> Result<Option<PathBuf>> {
     let p = PathBuf::from(name.replace('\\', "/"));
-    if p.components().any(|c| !matches!(c, Component::Normal(_))) || name.contains(':') {
+    if !stays_inside(&p) || name.contains(':') {
         bail!("The archive has a file with an unsafe path: {name}");
     }
     let rest: PathBuf = p.components().skip(1).collect();
     Ok((!rest.as_os_str().is_empty()).then_some(rest))
 }
 
-fn unpack(archive: &Path, staging: &Path, root: &Path, job: &Job) -> Result<HashMap<String, String>> {
+/// `only`: the files to write. All of them are read and hashed either way.
+fn unpack(archive: &Path, staging: &Path, root: &Path, only: Option<&HashSet<String>>, job: &Job) -> Result<HashMap<String, String>> {
     let mut reader = ArchiveReader::open(archive, Password::empty()).map_err(|_| anyhow::anyhow!("This file is not a complete release archive of the mod."))?;
     let entries = &reader.archive().files;
     let has = |tail: &str| entries.iter().any(|e| inside(e.name()).ok().flatten().is_some_and(|p| key(&p) == tail));
     if !has(MANIFEST) {
         bail!("This file is not a complete release archive of the mod.");
     }
+    let wanted = |rel: &Path| only.is_none_or(|o| o.contains(&key(rel)));
     let total: u64 = entries.iter().map(|e| e.size()).sum();
+    let written: u64 = entries.iter().filter(|e| inside(e.name()).ok().flatten().is_some_and(|p| wanted(&p))).map(|e| e.size()).sum();
     if let Some(free) = system::free_space(root) {
-        let need = total + 200_000_000;
+        let need = written + 200_000_000;
         if free < need {
             bail!("Not enough space on the game's drive: {:.1} GB needed, {:.1} GB free.", need as f64 / 1e9, free as f64 / 1e9);
         }
@@ -174,6 +204,9 @@ fn unpack(archive: &Path, staging: &Path, root: &Path, job: &Job) -> Result<Hash
                     let next = rx.lock().unwrap().recv();
                     let Ok((rel, data, time)) = next else { return };
                     let write = || -> Result<()> {
+                        if !wanted(&rel) {
+                            return Ok(());
+                        }
                         let mut f = File::create(staging.join(&rel))?;
                         f.write_all(&data)?;
                         if let Some(t) = time {
@@ -195,11 +228,13 @@ fn unpack(archive: &Path, staging: &Path, root: &Path, job: &Job) -> Result<Hash
                 let Some(rel) = inside(entry.name())? else { return Ok(()) };
                 let to = staging.join(&rel);
                 if entry.is_directory() {
-                    fs::create_dir_all(&to)?;
+                    if only.is_none() {
+                        fs::create_dir_all(&to)?;
+                    }
                     return Ok(());
                 }
                 let dir = to.parent().unwrap().to_path_buf();
-                if !made.contains(&dir) {
+                if wanted(&rel) && !made.contains(&dir) {
                     fs::create_dir_all(&dir)?;
                     made.insert(dir);
                 }
@@ -210,18 +245,21 @@ fn unpack(archive: &Path, staging: &Path, root: &Path, job: &Job) -> Result<Hash
                     done += all.len() as u64;
                     let _ = tx.send((rel, all, time));
                 } else {
-                    let (mut f, mut h) = (File::create(&to)?, Sha256::new());
+                    // a big file goes to the disk piece by piece, or only through the checksum when it is not wanted
+                    let (mut f, mut h) = (if wanted(&rel) { Some(File::create(&to)?) } else { None }, Sha256::new());
                     loop {
                         let n = data.read(&mut buf).context(DAMAGED)?;
                         if n == 0 {
                             break;
                         }
                         h.update(&buf[..n]);
-                        f.write_all(&buf[..n])?;
+                        if let Some(f) = &mut f {
+                            f.write_all(&buf[..n])?;
+                        }
                         done += n as u64;
                         job.check()?;
                     }
-                    if let Some(t) = time {
+                    if let (Some(f), Some(t)) = (&f, time) {
                         let _ = f.set_modified(t);
                     }
                     put(rel, hex(&h.finalize()));
@@ -344,6 +382,9 @@ pub fn backup_saves() -> Result<()> {
     for f in fs::read_dir(&saves)?.flatten().filter(|f| f.path().is_file()) {
         fs::copy(f.path(), to.join(f.file_name())).context("Your saves could not be copied to a safe place, so nothing was changed.")?;
     }
+    if let Some(id) = profiles::label() {
+        fs::write(to.join(profiles::LABEL), id)?;
+    }
     Ok(())
 }
 
@@ -385,7 +426,7 @@ fn list(dir: &Path) -> Result<Vec<PathBuf>> {
 }
 
 /// Deletes one of the app's own two folders.
-fn clear(dir: &Path) -> Result<()> {
+pub fn clear(dir: &Path) -> Result<()> {
     let name = dir.file_name().unwrap_or_default();
     assert!(name == STAGING || name == BACKUP);
     if dir.exists() {

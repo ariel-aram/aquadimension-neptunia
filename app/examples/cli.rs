@@ -77,6 +77,18 @@ fn main() -> anyhow::Result<()> {
             }
         }
         "saves" => println!("{:?}", g.saves_checked()),
+        "slots" => {
+            for s in saves::slots(&game::saves_dir().expect("no saves")) {
+                println!("{} good={} mod={} ch{} | {} | {} | {:?}", s.name, s.good, s.of_the_mod, s.events.chapter(), s.chapter, s.about, s.events.list());
+            }
+        }
+        "check" => println!("{}", diagnose::report(&diagnose::run(Some(&g)))),
+        "verify" => println!("{:#?}", verify::verify(&g.root, &job)?),
+        "repair" => {
+            let bad = verify::verify(&g.root, &job)?;
+            println!("put right: {}", verify::repair(&g, &bad, Path::new(&a[2]), &job)?);
+        }
+        "now" => println!("{:?}", story::now(&g.root).map(|n| discord::detailed(&n))),
         "logs" => println!("{}", aquadimension_neptunia::logs::gather(&g)?.display()),
         _ => panic!("?"),
     }

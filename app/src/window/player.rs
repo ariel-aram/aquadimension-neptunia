@@ -115,6 +115,11 @@ fn slider(id: &'static str, at: f32, step: f32, drag: bool, set: impl Fn(f32, &m
 impl AppView {
     fn play_track(&mut self, i: usize, cx: &mut Context<Self>) {
         let Some(root) = self.game.as_ref().map(|g| g.root.clone()) else { return };
+        if self.busy.is_some() || self.updating {
+            // an install or repair writes the files the music is read from
+            self.note = Some(Note::Bad("Music can play again when the current work is finished.".into()));
+            return cx.notify();
+        }
         self.note = None;
         self.music = None;
         match music::Player::start(&root, i, self.choices.volume, self.choices.repeat) {
@@ -126,9 +131,14 @@ impl AppView {
 
     /// The track before or after the current one, around the end.
     fn step(&mut self, by: isize, cx: &mut Context<Self>) {
-        let Some(m) = &self.music else { return };
-        let at = self.tracks.iter().position(|i| *i == m.track).unwrap_or(0) as isize;
-        let was_paused = m.paused();
+        if self.tracks.is_empty() {
+            self.music = None; // the mod's files went away while a track played
+            return;
+        }
+        // before the first play the deck shows the first track, so step from there
+        let current = self.music.as_ref().map(|m| m.track);
+        let at = self.tracks.iter().position(|i| Some(*i) == current).unwrap_or(0) as isize;
+        let was_paused = self.music.as_ref().is_some_and(|m| m.paused());
         let to = self.tracks[(at + by).rem_euclid(self.tracks.len() as isize) as usize];
         self.play_track(to, cx);
         if let Some(m) = self.music.as_ref().filter(|_| was_paused) {
@@ -149,6 +159,20 @@ impl AppView {
 
     pub fn music_page(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let page = div().flex().flex_col().gap_5().child(title("Music of the mod"));
+        let installed = self.game.as_ref().is_some_and(|g| g.installed.is_some());
+        if self.tracks.is_empty() && installed {
+            return page.child(body("The mod is installed, but its music could not be read. The Check page can look at the installed files.")).child(div().flex().child(secondary(
+                "to-checks",
+                "Go to the Check page",
+                cx.listener(|me, _, _, cx| {
+                    me.page = Page::Checks;
+                    if me.checks.is_none() {
+                        me.check_pc(cx);
+                    }
+                    cx.notify();
+                }),
+            )));
+        }
         if self.tracks.is_empty() {
             return page.child(body("The music plays from the installed mod. Install it on the Play page, then come back.")).child(div().flex().child(secondary(
                 "to-play",
@@ -175,6 +199,9 @@ impl AppView {
         let view = cx.entity().downgrade();
         let seek = move |x: f32, _: &mut Window, cx: &mut App| {
             let _ = view.update(cx, |me, cx| {
+                if me.music.is_none() {
+                    me.play_track(shown, cx);
+                }
                 if let Some(m) = &me.music {
                     m.seek(x);
                 }
@@ -261,7 +288,9 @@ impl AppView {
                 .child(small(clock(tr.seconds()))),
             );
         }
-        page.child(deck).child(div().flex().child(order)).child(list)
+        let missing = TRACKS.len() - self.tracks.len();
+        let gone = (missing > 0).then(|| small(format!("Tracks not listed: {missing}. The installed version does not have them, or they could not be read.")));
+        page.child(deck).child(div().flex().child(order)).child(list).children(gone)
     }
 
     fn set_repeat(&mut self, on: bool, cx: &mut Context<Self>) {

@@ -6,6 +6,7 @@
 
 # Built by the launcher (build it with app/build.ps1)
 /app/target/
+/target*/
 /app/dist/
 *.exe
 *.pdb

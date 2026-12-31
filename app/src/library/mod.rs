@@ -1,13 +1,19 @@
 //! Everything the app does to a game folder. No user interface in here, so it can be tested on its own.
+pub mod diagnose;
 pub mod discord;
 pub mod game;
 pub mod install;
 pub mod logs;
 pub mod music;
+pub mod nepedia;
+pub mod profiles;
+pub mod recording;
 pub mod release;
 pub mod saves;
 pub mod settings;
+pub mod story;
 pub mod system;
+pub mod verify;
 
 pub const MOD_NAME: &str = "Aquadimension Neptunia";
 /// What this app is called, so it is not taken for the mod.
@@ -21,6 +27,7 @@ pub enum Stage {
     Unpack,
     Copy,
     Remove,
+    Verify,
 }
 
 pub struct Job<'a> {

@@ -2,9 +2,11 @@
 
 Developers only. Run in the app folder after the dependencies change: python tools/third_party.py
 """
+
 import json
 import pathlib
 import subprocess
+
 
 def cargo(*args):
     return subprocess.check_output(["cargo", *args, "--locked"], encoding="utf-8")

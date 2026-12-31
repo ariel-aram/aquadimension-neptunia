@@ -33,11 +33,15 @@ pub struct Launcher {
 
 const LAUNCHER_FILE: &str = "AquadimensionNeptuniaLauncher.exe";
 
+fn is_sha256(s: &str) -> bool {
+    s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
 /// A file of a release, only from this project's own releases and only with a checksum.
 fn checked(a: &serde_json::Value) -> Option<(String, String)> {
     let url = a["browser_download_url"].as_str()?;
     let sha256 = a["digest"].as_str()?.strip_prefix("sha256:")?.to_lowercase();
-    (url.starts_with(&format!("https://github.com/{REPO}/releases/download/")) && sha256.len() == 64).then(|| (url.to_string(), sha256))
+    (url.starts_with(&format!("https://github.com/{REPO}/releases/download/")) && is_sha256(&sha256)).then(|| (url.to_string(), sha256))
 }
 
 fn launcher_of(v: &serde_json::Value) -> Option<Launcher> {
@@ -96,7 +100,7 @@ fn parse(v: &serde_json::Value) -> Result<Release> {
         bail!("The release points to an unexpected download address.");
     }
     let sha256 = text(&asset["digest"]).trim_start_matches("sha256:").to_lowercase();
-    if sha256.len() != 64 {
+    if !is_sha256(&sha256) {
         bail!("GitHub gave no checksum for the archive, so the download could not be checked.");
     }
     let date = text(&v["published_at"]).chars().take(10).collect();
@@ -196,8 +200,11 @@ fn download_into(dir: &Path, rel: &Release, job: &Job, chunk: u64) -> Result<Pat
             if n == 0 {
                 break;
             }
-            file.write_all(&buf[..n])?;
             at += n as u64;
+            if at > rel.size {
+                bail!("The server sent more than the release has. Try again later.");
+            }
+            file.write_all(&buf[..n])?;
             (job.report)(Stage::Download, at.min(rel.size), rel.size);
         }
     } else {
@@ -307,8 +314,14 @@ pub fn tidy_after_update(running: &Path) {
     let _ = fs::remove_file(running.with_extension("old"));
 }
 
-fn numbers(v: &str) -> Vec<u32> {
-    v.split(['.', '-']).map(|p| p.parse().unwrap_or(0)).collect()
+/// The numbers of a version, and whether it is the finished one: 1.1 is 1.1.0, and 1.1.2-beta comes before 1.1.2.
+fn numbers(v: &str) -> (Vec<u32>, bool) {
+    let (main, test) = v.split_once('-').map_or((v, false), |(m, _)| (m, true));
+    let mut n: Vec<u32> = main.split('.').map(|p| p.parse().unwrap_or(0)).collect();
+    while n.last() == Some(&0) {
+        n.pop();
+    }
+    (n, !test)
 }
 /// 1.10.0 is newer than 1.9.2.
 pub fn newer(a: &str, b: &str) -> bool {
@@ -321,6 +334,7 @@ mod tests {
     #[test]
     fn versions() {
         assert!(newer("1.10.0", "1.9.2") && newer("1.1.0", "1.0.0") && !newer("1.1.0", "1.1.0") && !newer("1.0.0", "1.1.0"));
+        assert!(!newer("1.1.0", "1.1") && !newer("1.1.2-beta", "1.1.2") && newer("1.1.2", "1.1.2-beta") && newer("1.1.3-beta", "1.1.2"));
     }
     #[test]
     fn offers_only_a_newer_labelled_launcher() {
@@ -363,7 +377,7 @@ mod tests {
         let good = format!("https://github.com/{REPO}/releases/download/v1.1.0/A.7z");
         let sum = format!("sha256:{}", "a".repeat(64));
         let list = |l: &[String]| parse_all(&format!("[{}]", l.join(",")));
-        let all = list(&[j("v1.0.0", &good, &sum), j("v1.10.0", &good, &sum), j("v1.9.0", &good, &sum), j("v2.0.0", &good, "")]).unwrap();
+        let all = list(&[j("v1.0.0", &good, &sum), j("v1.10.0", &good, &sum), j("v1.9.0", &good, &sum), j("v2.0.0", &good, ""), j("v3.0.0", &good, &format!("sha256:{}", "/".repeat(64)))]).unwrap();
         assert_eq!(all.iter().map(|r| r.version.as_str()).collect::<Vec<_>>(), ["1.10.0", "1.9.0", "1.0.0"]);
         assert_eq!(all[0].date, "2026-12-20");
         assert!(list(&[j("v1.1.0", "https://example.com/A.7z", &sum)]).is_err());

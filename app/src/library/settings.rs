@@ -57,15 +57,19 @@ fn join(lines: &[Line], like: &str) -> String {
     s
 }
 
-fn write(path: &Path, text: &str) -> Result<()> {
+/// Writes a whole file beside the old one and puts it in its place. A file in the old Windows encoding keeps it.
+pub fn write(path: &Path, text: &str) -> Result<()> {
     fs::create_dir_all(path.parent().unwrap())?;
     let tmp = PathBuf::from(format!("{}.new", path.display()));
-    fs::write(&tmp, text)?;
+    let old_encoding = fs::read(path).is_ok_and(|b| std::str::from_utf8(&b).is_err());
+    let narrow: Option<Vec<u8>> = if old_encoding { text.chars().map(|c| u8::try_from(u32::from(c)).ok()).collect() } else { None };
+    fs::write(&tmp, narrow.unwrap_or_else(|| text.as_bytes().to_vec()))?;
     fs::rename(&tmp, path).with_context(|| format!("{} could not be saved.", path.display()))
 }
 
-fn read(path: &Path) -> Option<String> {
-    fs::read(path).ok().map(|b| String::from_utf8_lossy(&b).into_owned())
+/// A settings file as text. Bytes that are not UTF-8 are kept one to one, and `write` gives them back.
+pub fn read(path: &Path) -> Option<String> {
+    fs::read(path).ok().map(|b| String::from_utf8(b).unwrap_or_else(|e| e.into_bytes().into_iter().map(char::from).collect()))
 }
 
 /// Does what the mod does at its first start, so settings can be changed before the game has ever run:
@@ -143,19 +147,21 @@ fn insert(out: &mut Vec<Line>, l: Line) {
 pub struct Settings {
     root: PathBuf,
     files: HashMap<&'static str, String>,
-    dirty: Vec<&'static str>,
+    /// What was changed since the last save.
+    changed: Vec<(At, String)>,
 }
 
 impl Settings {
     pub fn load(root: &Path) -> Self {
         let files = [NEP, PRESET, FIXES, BRIDGE].into_iter().filter_map(|f| Some((f, read(&root.join(f)).or_else(|| read(&root.join("Underwater/Defaults").join(f)))?))).collect();
-        Settings { root: root.into(), files, dirty: vec![] }
+        Settings { root: root.into(), files, changed: vec![] }
     }
     pub fn get(&self, (file, section, k): At) -> Option<String> {
         parse(self.files.get(file)?).into_iter().find(|l| l.key == k && l.section == section).map(|l| l.value)
     }
     /// Changes a value in memory. Files this version of the mod does not have are left out.
-    pub fn set(&mut self, (file, section, k): At, value: &str) {
+    pub fn set(&mut self, at: At, value: &str) {
+        let (file, section, k) = at;
         let Some(text) = self.files.get(file) else { return };
         let mut lines = parse(text);
         match lines.iter_mut().find(|l| l.key == k && l.section == section) {
@@ -165,15 +171,23 @@ impl Settings {
         }
         let text = join(&lines, text);
         self.files.insert(file, text);
-        if !self.dirty.contains(&file) {
-            self.dirty.push(file);
-        }
+        self.changed.retain(|(a, _)| *a != at);
+        self.changed.push((at, value.to_string()));
     }
     pub fn save(&mut self) -> Result<()> {
         prepare(&self.root)?;
-        for f in std::mem::take(&mut self.dirty) {
-            write(&self.root.join(f), &self.files[f])?;
+        // the files may have got new settings just now, or the game wrote to them: only what was changed here goes in
+        let mut now = Settings::load(&self.root);
+        for (at, v) in &self.changed {
+            now.set(*at, v);
         }
+        for (f, text) in &now.files {
+            if now.changed.iter().any(|(at, _)| at.0 == *f) {
+                write(&self.root.join(f), text)?;
+            }
+        }
+        now.changed.clear();
+        *self = now;
         Ok(())
     }
     /// Every setting the app shows goes back to what the mod ships.
@@ -262,6 +276,10 @@ pub static OPTIONS: &[Opt] = &[
         "Keep volume" => [(BRIDGE, O2, "MusicFade") = "0"], "Dim" => [(BRIDGE, O2, "MusicFade") = "1"]),
     opt!(P, "Stick dead zone", "Raise it when a worn stick moves by itself.",
         "10 %" => [(FIXES, FX, "StickDeadZone") = "10"], "20 %" => [(FIXES, FX, "StickDeadZone") = "20"], "35 %" => [(FIXES, FX, "StickDeadZone") = "35"], "50 %" => [(FIXES, FX, "StickDeadZone") = "50"]),
+    opt!(P, "Free camera", "On the field, F5 or both sticks pressed frees the camera from the party. Monsters and air go on meanwhile.",
+        "Off" => [(FIXES, FX, "FreeCamera") = "0"], "On" => [(FIXES, FX, "FreeCamera") = "1"]),
+    opt!(P, "Controller vibration", "Hits in battle, story scenes and the heartbeat at low air. For Xbox-type controllers.",
+        "Off" => [(FIXES, FX, "Vibration") = "0"], "Weak" => [(FIXES, FX, "Vibration") = "1"], "Normal" => [(FIXES, FX, "Vibration") = "2"], "Strong" => [(FIXES, FX, "Vibration") = "3"]),
     opt!(T, "Safe start", "Starts with the optional improvements off. The game does this once by itself after two crashes at the start.",
         "Off" => [(FIXES, FX, "SafeMode") = "0"], "On" => [(FIXES, FX, "SafeMode") = "1"]),
     opt!(T, "Black screen in 3D", "Use the standard path when the 3D picture stays black.",
@@ -327,6 +345,23 @@ mod tests {
         s.set((NEP, "", "Unknown"), "1.0");
         assert_eq!(s.files[NEP], "// Shadow resolution: x\nShadow resolution: 1.0\nSafe mode: No\n");
         assert_eq!(s.choice(&OPTIONS[2]), Some(0));
+    }
+    #[test]
+    fn saving_keeps_new_settings_and_the_encoding() {
+        let t = std::env::temp_dir().join(format!("aqua-settings-{}", std::process::id()));
+        let put = |rel: &str, b: &[u8]| {
+            fs::create_dir_all(t.join(rel).parent().unwrap()).unwrap();
+            fs::write(t.join(rel), b).unwrap();
+        };
+        put(FIXES, b"; caf\xe9\r\n[fixes]\r\nFrameRate=60\r\n");
+        let mut s = Settings::load(&t);
+        s.set((FIXES, "[fixes]", "FrameRate"), "90");
+        // meanwhile the file gets a setting this copy in memory does not know
+        put(FIXES, b"; caf\xe9\r\n[fixes]\r\nFrameRate=60\r\nNew=1\r\n");
+        s.save().unwrap();
+        assert_eq!(fs::read(t.join(FIXES)).unwrap(), b"; caf\xe9\r\n[fixes]\r\nFrameRate=90\r\nNew=1\r\n");
+        assert_eq!(s.get((FIXES, "[fixes]", "New")).as_deref(), Some("1"));
+        fs::remove_dir_all(t).unwrap();
     }
     #[test]
     fn presets_match_the_graphics_group() {

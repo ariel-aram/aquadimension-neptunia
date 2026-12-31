@@ -22,7 +22,7 @@ const BUBBLES: [(f32, f32, f32, f32); 11] = [
     (0.35, 0.05, 4., 0.12),
 ];
 
-fn wave(b: Bounds<Pixels>, top: Pixels, t: f32, high: f32, long: f32, phase: f32) -> gpui::Path {
+fn wave(b: Bounds<Pixels>, top: Pixels, t: f32, high: f32, long: f32, phase: f32) -> Option<gpui::Path> {
     let mut p = PathBuilder::fill();
     p.move_to(b.bottom_left());
     let steps = 60;
@@ -33,7 +33,7 @@ fn wave(b: Bounds<Pixels>, top: Pixels, t: f32, high: f32, long: f32, phase: f32
     }
     p.line_to(b.bottom_right());
     p.close();
-    p.build().expect("a closed shape")
+    p.build().ok()
 }
 
 /// Plates of ice on the water: middle and width as shares of the tank, height, how much of it is above the water.
@@ -72,8 +72,12 @@ fn paint(b: Bounds<Pixels>, level: f32, clock: f32, text: bool, window: &mut Win
         Kind::Cold => (0.6, 0.35),
     };
     let w = clock * pace;
-    window.paint_path(wave(b, top - px(9. * high), w * 0.8, 7. * high, 7.0, 1.9), rgba(th.shallow << 8 | 0x66));
-    window.paint_path(wave(b, top, w, 5. * high, 9.0, 0.0), linear_gradient(180., linear_color_stop(rgb(th.shallow), 0.), linear_color_stop(rgb(th.deep), 1.)));
+    if let Some(p) = wave(b, top - px(9. * high), w * 0.8, 7. * high, 7.0, 1.9) {
+        window.paint_path(p, rgba(th.shallow << 8 | 0x66));
+    }
+    if let Some(p) = wave(b, top, w, 5. * high, 9.0, 0.0) {
+        window.paint_path(p, linear_gradient(180., linear_color_stop(rgb(th.shallow), 0.), linear_color_stop(rgb(th.deep), 1.)));
+    }
     if th.kind == Kind::Cold {
         ice(b, top, clock, window);
     }

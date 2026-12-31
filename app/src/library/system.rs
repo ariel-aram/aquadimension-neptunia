@@ -1,13 +1,14 @@
 //! The few things only Windows can tell us.
 use std::path::{Path, PathBuf};
 use windows::Win32::Foundation::CloseHandle;
-use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE, IDXGIFactory1};
+use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE, IDXGIDevice, IDXGIFactory1};
 use windows::Win32::Graphics::Gdi::{DEVMODEW, ENUM_CURRENT_SETTINGS, EnumDisplaySettingsW};
 use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
 use windows::Win32::System::Diagnostics::ToolHelp::*;
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
-use windows::core::{HSTRING, PCWSTR, w};
+use windows::core::{HSTRING, Interface, PCWSTR, w};
+use winreg::{RegKey, enums::HKEY_LOCAL_MACHINE};
 
 #[derive(Clone, Debug, Default)]
 pub struct Pc {
@@ -18,8 +19,26 @@ pub struct Pc {
     pub hertz: u32,
 }
 
-pub fn pc() -> Pc {
-    let mut pc = Pc::default();
+#[derive(Clone, Debug)]
+pub struct Chip {
+    pub name: String,
+    /// Dedicated memory in MB.
+    pub memory: u64,
+    pub driver: String,
+}
+
+/// "32.0.15.6603", and for NVIDIA also the number the maker uses: 566.03.
+fn driver_name(v: i64, nvidia: bool) -> String {
+    let part = |n: u32| (v >> (n * 16)) & 0xffff;
+    let full = format!("{}.{}.{}.{}", part(3), part(2), part(1), part(0));
+    let last = format!("{:02}{:04}", part(1), part(0));
+    let maker = &last[last.len() - 5..];
+    if nvidia { format!("{full} ({}.{})", &maker[..3], &maker[3..]) } else { full }
+}
+
+/// The graphics chips Windows knows, without its software one.
+pub fn chips() -> Vec<Chip> {
+    let mut all = vec![];
     unsafe {
         if let Ok(factory) = CreateDXGIFactory1::<IDXGIFactory1>() {
             let mut i = 0;
@@ -29,13 +48,32 @@ pub fn pc() -> Pc {
                 if d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 != 0 {
                     continue;
                 }
-                let mb = d.DedicatedVideoMemory as u64 / 1_048_576;
-                if pc.gpu.is_empty() || mb > pc.vram {
-                    pc.gpu = String::from_utf16_lossy(&d.Description).trim_end_matches('\0').trim().to_string();
-                    pc.vram = mb;
-                }
+                all.push(Chip {
+                    name: String::from_utf16_lossy(&d.Description).trim_end_matches('\0').trim().to_string(),
+                    memory: d.DedicatedVideoMemory as u64 / 1_048_576,
+                    driver: adapter.CheckInterfaceSupport(&IDXGIDevice::IID).map_or_else(|_| "unknown".into(), |v| driver_name(v, d.VendorId == 0x10de)),
+                });
             }
         }
+    }
+    all
+}
+
+/// "Windows 11 (build 26300)". Windows 11 still calls itself 10 in the registry.
+pub fn windows_version() -> String {
+    let build = RegKey::predef(HKEY_LOCAL_MACHINE).open_subkey(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion").and_then(|k| k.get_value::<String, _>("CurrentBuildNumber")).unwrap_or_default();
+    let n: u32 = build.parse().unwrap_or(0);
+    format!("Windows {} (build {build})", if n >= 22000 { "11" } else { "10" })
+}
+
+pub fn pc() -> Pc {
+    let mut pc = Pc::default();
+    for c in chips() {
+        if pc.gpu.is_empty() || c.memory > pc.vram {
+            (pc.gpu, pc.vram) = (c.name, c.memory);
+        }
+    }
+    unsafe {
         let mut mode = DEVMODEW { dmSize: size_of::<DEVMODEW>() as u16, ..Default::default() };
         if EnumDisplaySettingsW(PCWSTR::null(), ENUM_CURRENT_SETTINGS, &mut mode).as_bool() {
             pc.screen = (mode.dmPelsWidth, mode.dmPelsHeight);
@@ -108,25 +146,40 @@ pub struct Choices {
     pub theme: usize,
     pub volume: u32,
     pub repeat: bool,
-    /// Show the game on the player's Discord profile.
-    pub discord: bool,
+    /// What Discord shows: 0 nothing, 1 the mod's name only, 2 also the place, the air and the chapter.
+    pub discord: u32,
+    pub nepedia: bool,
 }
 pub fn choices() -> Choices {
     let s = std::fs::read_to_string(data_dir().join("app.txt")).unwrap_or_default();
     let n = |key: &str, or: u32| s.lines().find_map(|l| l.strip_prefix(key)).and_then(|v| v.trim().parse().ok()).unwrap_or(or);
-    Choices { theme: n("theme=", 0) as usize, volume: n("volume=", 60).min(100), repeat: n("repeat=", 0) == 1, discord: n("discord=", 1) == 1 }
+    Choices { theme: n("theme=", 0) as usize, volume: n("volume=", 60).min(100), repeat: n("repeat=", 0) == 1, discord: n("discord=", 1).min(2), nepedia: n("nepedia=", 0) == 1 }
 }
 pub fn keep(c: Choices) {
     let _ = std::fs::create_dir_all(data_dir());
-    let _ = std::fs::write(data_dir().join("app.txt"), format!("theme={}\nvolume={}\nrepeat={}\ndiscord={}\n", c.theme, c.volume, u32::from(c.repeat), u32::from(c.discord)));
+    let _ = std::fs::write(data_dir().join("app.txt"), format!("theme={}\nvolume={}\nrepeat={}\ndiscord={}\nnepedia={}\n", c.theme, c.volume, u32::from(c.repeat), c.discord, u32::from(c.nepedia)));
 }
 
 pub fn log(text: &str) {
     use std::io::Write;
     let dir = data_dir();
     let _ = std::fs::create_dir_all(&dir);
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("app.log")) {
+    let file = dir.join("app.log");
+    if std::fs::metadata(&file).is_ok_and(|m| m.len() > 1_000_000) {
+        let _ = std::fs::rename(&file, dir.join("app.old.log"));
+    }
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(file) {
         let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
         let _ = writeln!(f, "[{secs}] {text}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn names_drivers_like_their_makers() {
+        let v = (32i64 << 48) | (15 << 16) | 6603;
+        assert_eq!(super::driver_name(v, true), "32.0.15.6603 (566.03)");
+        assert_eq!(super::driver_name(v, false), "32.0.15.6603");
     }
 }

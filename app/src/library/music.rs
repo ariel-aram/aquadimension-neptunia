@@ -31,7 +31,7 @@ impl Track {
 
 pub static TRACKS: &[Track] = &[
     Track { title: "Entoxistation", place: "West Wind Valley", wave: 16624, samples: 9_312_000, gain: 1.0 },
-    Track { title: "BUKOT Supermax", place: "The prison", wave: 16623, samples: 7_200_000, gain: 1.0 },
+    Track { title: "Supermax", place: "The prison", wave: 16623, samples: 7_200_000, gain: 1.0 },
     Track { title: "The Embrace", place: "Chapter 6", wave: 16625, samples: 3_122_048, gain: 1.0 },
     Track { title: "Title Waves", place: "Title screen", wave: 16626, samples: 4_608_000, gain: 1.0 },
     Track { title: "Night at Compa's", place: "Chapters 6 and 8", wave: 16728, samples: 1_056_000, gain: 1.0 / 0.35 },

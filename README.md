@@ -37,7 +37,7 @@ From the [latest release](https://github.com/ariel-aram/aquadimension-neptunia/r
 | File | What it is |
 |---|---|
 | `AquadimensionNeptuniaLauncher.exe` | Installs, updates and removes the mod, and starts the game |
-| `Aquadimension.Neptunia.7z` (about 780 MB) | The mod itself, for installing by hand |
+| `Aquadimension.Neptunia.7z` (about 750 MB) | The mod itself, for installing by hand |
 
 The launcher downloads the mod for you, so most players only need the `.exe`. Changes in each version are listed in the [release notes](https://github.com/ariel-aram/aquadimension-neptunia/releases).
 
@@ -45,7 +45,7 @@ The launcher downloads the mod for you, so most players only need the `.exe`. Ch
 
 - *Hyperdimension Neptunia Re;Birth1* for PC, on Windows 10 or 11. Built and tested with the GOG version.
 - The swimsuit DLC packs `NRB1DLC000000010`, `011` and `012`.
-- Enough disk space for the 780 MB archive and the installed mod, which takes several gigabytes.
+- Enough disk space for the 750 MB archive and the installed mod, which takes several gigabytes.
 
 The Visual C++ runtimes the mod needs are included. Python is not needed.
 
